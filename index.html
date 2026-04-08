@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sombra Seletiva 3D - Hardcore Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; margin: 0 auto; background: #000; }
+        #ui { 
+            position: absolute; top: 0; width: 100%; display: flex; 
+            justify-content: space-around; padding: 20px; box-sizing: border-box;
+            color: white; pointer-events: none; z-index: 10;
+        }
+        .score-box { text-align: center; background: rgba(0,0,0,0.8); padding: 10px 20px; border-radius: 10px; min-width: 120px; border: 2px solid rgba(255,255,255,0.1); transition: transform 0.1s; }
+        .score-val { font-size: 32px; font-weight: bold; display: block; }
+        .p1 { color: #FF3E3E; border-color: #FF3E3E; }
+        .p2 { color: #3EFEFF; border-color: #3EFEFF; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="box1" class="score-box p1">
+            <span style="font-size: 10px">A / D</span>
+            <span id="score1" class="score-val">0</span>
+        </div>
+        <div id="box2" class="score-box p2">
+            <span style="font-size: 10px">← / →</span>
+            <span id="score2" class="score-val">0</span>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    canvas.width = Math.min(window.innerWidth, 800);
+    canvas.height = window.innerHeight;
+
+    const CORES = ['#FF3E3E', '#3EFEFF', '#3EFF3E'];
+    let speed = 0.006;
+    let gameActive = true;
+    let horizonY = canvas.height * 0.3;
+
+    // Sistema de Tremedeira (Screen Shake)
+    let shakeIntensity = 0;
+    function triggerShake(val) { shakeIntensity = val; }
+
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    class Player {
+        constructor(id, x, color, type) {
+            this.id = id;
+            this.x = x;
+            this.y = canvas.height - 100;
+            this.size = 36;
+            this.color = color;
+            this.type = type;
+            this.score = 0;
+            this.alive = true;
+            this.moveSpeed = 16;
+        }
+
+        update() {
+            if (!this.alive) return;
+            if (this.id === 1) {
+                if (keys['KeyA']) this.x -= this.moveSpeed;
+                if (keys['KeyD']) this.x += this.moveSpeed;
+            } else {
+                if (keys['ArrowLeft']) this.x -= this.moveSpeed;
+                if (keys['ArrowRight']) this.x += this.moveSpeed;
+            }
+            this.x = Math.max(this.size, Math.min(canvas.width - this.size, this.x));
+        }
+
+        draw() {
+            if (!this.alive) return;
+            ctx.save();
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = this.color;
+            ctx.fillStyle = this.color;
+            if (this.type === 'circle') {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size/2, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                ctx.fillRect(this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+            }
+            ctx.restore();
+        }
+    }
+
+    const p1 = new Player(1, canvas.width * 0.3, CORES[0], 'circle');
+    const p2 = new Player(2, canvas.width * 0.7, CORES[1], 'square');
+    let obstacles = [];
+
+    function spawnObstacle() {
+        let colors = [...CORES].sort(() => Math.random() - 0.5);
+        obstacles.push({
+            z: 0,
+            colors: colors,
+            p1Ok: false,
+            p2Ok: false
+        });
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        // Tremedeira aleatória ocasional
+        if (Math.random() < 0.005) triggerShake(8);
+
+        p1.update();
+        p2.update();
+
+        // Reduz a tremedeira gradualmente
+        if (shakeIntensity > 0) shakeIntensity *= 0.9;
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            let o = obstacles[i];
+            o.z += speed;
+
+            // HITBOX MELHORADA (Checa colisão numa janela de tempo Z precisa)
+            if (o.z >= 0.88 && o.z <= 0.94) {
+                [p1, p2].forEach(p => {
+                    if (!p.alive) return;
+                    
+                    // Definindo a hitbox interna do jogador (menor que o desenho)
+                    const hitboxSize = p.size * 0.4; 
+                    const checkProp = p === p1 ? 'p1Ok' : 'p2Ok';
+                    
+                    if (!o[checkProp]) {
+                        const gateIdx = Math.floor((p.x / canvas.width) * 3);
+                        const gateColor = o.colors[gateIdx];
+
+                        if (gateColor === p.color) {
+                            o[checkProp] = true;
+                            p.score++;
+                            document.getElementById(`score${p.id}`).innerText = p.score;
+                            p.color = CORES[Math.floor(Math.random()*3)];
+                            triggerShake(5); // Shake leve ao pontuar
+                        } else {
+                            // Se estiver fora do portão correto, morre
+                            p.alive = false;
+                            triggerShake(20); // Shake forte ao morrer
+                        }
+                    }
+                });
+            }
+
+            if (o.z > 1.1) obstacles.splice(i, 1);
+        }
+
+        if (obstacles.length === 0 || obstacles[obstacles.length - 1].z > 0.45) {
+            spawnObstacle();
+        }
+
+        if (!p1.alive && !p2.alive) endGame();
+    }
+
+    function draw() {
+        ctx.save();
+        
+        // Aplica o tremor na renderização do canvas
+        if (shakeIntensity > 0.1) {
+            const dx = (Math.random() - 0.5) * shakeIntensity;
+            const dy = (Math.random() - 0.5) * shakeIntensity;
+            ctx.translate(dx, dy);
+        }
+
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Grade de fundo
+        ctx.strokeStyle = '#111';
+        for(let i = -canvas.width; i <= canvas.width*2; i += 80) {
+            ctx.beginPath();
+            ctx.moveTo(canvas.width/2, horizonY);
+            ctx.lineTo(i, canvas.height);
+            ctx.stroke();
+        }
+
+        // Paredes
+        obstacles.forEach(o => {
+            const scale = o.z * o.z;
+            const currentY = horizonY + (canvas.height - horizonY) * scale;
+            const currentH = 30 * scale;
+            
+            o.colors.forEach((col, idx) => {
+                const w = canvas.width / 3;
+                ctx.fillStyle = col;
+                ctx.globalAlpha = Math.min(1, o.z * 1.5);
+                ctx.fillRect(idx * w, currentY, w, currentH);
+                
+                // Bordas neon nas paredes
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = scale * 2;
+                ctx.strokeRect(idx * w, currentY, w, currentH);
+            });
+        });
+
+        ctx.globalAlpha = 1;
+        p1.draw();
+        p2.draw();
+        ctx.restore();
+
+        if (gameActive) requestAnimationFrame(draw);
+    }
+
+    function endGame() {
+        gameActive = false;
+        setTimeout(() => {
+            alert(`FIM DO CAOS!\nP1: ${p1.score} | P2: ${p2.score}`);
+            location.reload();
+        }, 200);
+    }
+
+    // Loop de lógica separado do loop de desenho para precisão
+    setInterval(update, 1000/60);
+    spawnObstacle();
+    draw();
+</script>
+</body>
+</html>
